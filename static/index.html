@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vietnamese Translator - Real-time Audio Translation</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+
+        .container {
+            background: white;
+            border-radius: 10px;
+            padding: 30px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+
+        .controls {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        button {
+            font-size: 16px;
+            padding: 12px 24px;
+            margin: 0 10px;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            font-weight: bold;
+        }
+
+        #startBtn {
+            background-color: #4CAF50;
+            color: white;
+        }
+
+        #startBtn:hover:not(:disabled) {
+            background-color: #45a049;
+            transform: scale(1.05);
+        }
+
+        #stopBtn {
+            background-color: #f44336;
+            color: white;
+        }
+
+        #stopBtn:hover:not(:disabled) {
+            background-color: #da190b;
+            transform: scale(1.05);
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .status {
+            text-align: center;
+            margin: 20px 0;
+            padding: 10px;
+            border-radius: 5px;
+            font-weight: bold;
+        }
+
+        .status.ready {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .status.listening {
+            background-color: #fff3cd;
+            color: #856404;
+            border: 1px solid #ffeaa7;
+        }
+
+        .status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .translation-box {
+            margin: 20px 0;
+            padding: 20px;
+            border-radius: 8px;
+            border-left: 5px solid #007bff;
+            background-color: #f8f9fa;
+        }
+
+        .translation-box h3 {
+            margin-top: 0;
+            color: #333;
+        }
+
+        .vietnamese {
+            border-left-color: #28a745;
+        }
+
+        .english {
+            border-left-color: #007bff;
+        }
+
+        .text-content {
+            font-size: 18px;
+            line-height: 1.5;
+            min-height: 50px;
+            padding: 10px;
+            background: white;
+            border-radius: 5px;
+            border: 1px solid #ddd;
+        }
+
+        .recording-indicator {
+            display: none;
+            text-align: center;
+            margin: 20px 0;
+        }
+
+        .recording-dot {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            background-color: #ff4444;
+            border-radius: 50%;
+            animation: pulse 1.5s infinite;
+            margin-right: 8px;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.3; }
+            100% { opacity: 1; }
+        }
+
+        .instructions {
+            background-color: #e3f2fd;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border-left: 4px solid #2196f3;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎙️ Vietnamese Translator</h1>
+
+        <div class="instructions">
+            <strong>Instructions:</strong> Click "Start Stream" to begin recording your voice.
+            Speak in Vietnamese and see the real-time translation in English.
+            Say "thoát" or "exit" to end the session, or click "End Stream".
+        </div>
+
+        <div class="controls">
+            <button id="startBtn">🎤 Start Stream</button>
+            <button id="stopBtn" disabled>⏹️ End Stream</button>
+        </div>
+
+        <div id="status" class="status"></div>
+
+        <div class="recording-indicator" id="recordingIndicator">
+            <span class="recording-dot"></span>
+            <span>Recording... Speak now</span>
+        </div>
+
+        <div class="translation-box vietnamese">
+            <h3>🗣️ Vietnamese (Tiếng Việt)</h3>
+            <div id="vietnameseText" class="text-content">Your Vietnamese speech will appear here...</div>
+        </div>
+
+        <div class="translation-box english">
+            <h3>🌍 English Translation</h3>
+            <div id="englishText" class="text-content">English translation will appear here...</div>
+        </div>
+    </div>
+
+    <script>
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const status = document.getElementById('status');
+        const vietnameseText = document.getElementById('vietnameseText');
+        const englishText = document.getElementById('englishText');
+        const recordingIndicator = document.getElementById('recordingIndicator');
+
+        let socket = null;
+        let mediaRecorder = null;
+        let mediaStream = null;
+        let isRecording = false;
+
+        function updateStatus(message, type = '') {
+            status.textContent = message;
+            status.className = `status ${type}`;
+        }
+
+        function updateTranslation(vietnamese, english) {
+            if (vietnamese) {
+                vietnameseText.textContent = vietnamese;
+            }
+            if (english) {
+                englishText.textContent = english;
+            }
+        }
+
+        function connectWebSocket() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//${window.location.host}/ws/audio`;
+
+            socket = new WebSocket(wsUrl);
+
+            socket.onopen = () => {
+                updateStatus('Connected to server', 'ready');
+                // Send start command
+                socket.send(JSON.stringify({ command: 'start' }));
+            };
+
+            socket.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    console.log('Received:', data);
+
+                    switch (data.status) {
+                        case 'ready':
+                            updateStatus(data.message, 'ready');
+                            startRecording();
+                            break;
+
+                        case 'success':
+                            updateStatus('Translation received', 'ready');
+                            updateTranslation(data.vietnamese, data.english);
+                            break;
+
+                        case 'error':
+                            updateStatus(`Error: ${data.message}`, 'error');
+                            break;
+
+                        case 'exit':
+                            updateStatus('Session ended by voice command', 'ready');
+                            updateTranslation(data.vietnamese, data.english);
+                            stopStreaming();
+                            break;
+
+                        case 'stopped':
+                            updateStatus(data.message, 'ready');
+                            break;
+                    }
+                } catch (e) {
+                    console.error('Error parsing message:', e);
+                }
+            };
+
+            socket.onclose = () => {
+                updateStatus('Disconnected from server', 'error');
+                stopStreaming();
+            };
+
+            socket.onerror = (error) => {
+                console.error('WebSocket error:', error);
+                updateStatus('Connection error', 'error');
+                stopStreaming();
+            };
+        }
+
+        async function startRecording() {
+            try {
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        sampleRate: 16000,
+                        channelCount: 1,
+                        echoCancellation: true,
+                        noiseSuppression: true
+                    }
+                });
+
+                // Sử dụng MediaRecorder đơn giản - gửi từng chunk
+                mediaRecorder = new MediaRecorder(mediaStream, {
+                    mimeType: 'audio/webm;codecs=opus'
+                });
+
+                mediaRecorder.ondataavailable = async (event) => {
+                    if (event.data.size > 0 && socket && socket.readyState === WebSocket.OPEN) {
+                        // Gửi từng chunk đến server
+                        const arrayBuffer = await event.data.arrayBuffer();
+                        socket.send(arrayBuffer);
+                        console.log(`Sent audio chunk: ${arrayBuffer.byteLength} bytes`);
+                    }
+                };
+
+                // Gửi chunk mỗi 1 giây
+                mediaRecorder.start(1000);
+                isRecording = true;
+                recordingIndicator.style.display = 'block';
+                updateStatus('🎤 Speaking... Server is listening', 'listening');
+
+            } catch (error) {
+                console.error('Error starting recording:', error);
+                updateStatus('Error: Could not access microphone', 'error');
+                stopStreaming();
+            }
+        }        function stopRecording() {
+            if (mediaRecorder && isRecording) {
+                mediaRecorder.stop();
+                isRecording = false;
+                recordingIndicator.style.display = 'none';
+                // Dọn dẹp stream
+                if (mediaStream) {
+                    mediaStream.getTracks().forEach(track => track.stop());
+                }
+            }
+        }
+
+        function stopStreaming() {
+            stopRecording();
+
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ command: 'stop' }));
+                socket.close();
+            }
+
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            updateStatus('Stream stopped', 'ready');
+        }
+
+        startBtn.addEventListener('click', () => {
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+            updateStatus('Connecting...', 'listening');
+            connectWebSocket();
+        });
+
+        stopBtn.addEventListener('click', stopStreaming);
+
+        // Initial status
+        updateStatus('Click "Start Stream" to begin', 'ready');
+    </script>
+</body>
+</html>
